@@ -1,0 +1,11 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Android 12+ : the system splash screen also needs the dark background. -->
+    <style name="Theme.TEJAI" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0B0D14</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">#FF0B0D14</item>
+    </style>
+</resources>
