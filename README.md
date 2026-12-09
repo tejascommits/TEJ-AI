@@ -33,8 +33,9 @@ Created by **Tejas Londhe** — [LinkedIn](https://www.linkedin.com/in/tejas-lon
 3. Open the project in Android Studio and press Run, or build from a terminal:
 
    ```
-   gradlew assembleDebug      # unlimited messages
-   gradlew assembleRelease    # limited to 3 free messages per device
+   gradlew assembleDebug                         # unlimited messages
+   gradlew assembleRelease                       # unlimited messages
+   gradlew assembleRelease -PmessageLimit=3      # limited to 3 free messages per device
    ```
 
 ## Download
@@ -44,8 +45,8 @@ Created by **Tejas Londhe** — [LinkedIn](https://www.linkedin.com/in/tejas-lon
 1. Open the file on your phone and allow installing from your browser or Files app if asked.
 2. If Play Protect warns about an unknown developer, tap **More details → Install anyway**.
 
-This build is limited to **3 free messages per device**. Debug builds made from the source are
-unlimited.
+This APK is limited to **3 free messages per device**. Builds made from the source are
+unlimited by default.
 
 > The AI key used by this APK belongs to the author and is limited in usage. To run the app
 > with your own key, build it from source as described above.

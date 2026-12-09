@@ -25,8 +25,10 @@ android {
         }
         val apiKey = properties.getProperty("GEMINI_API_KEY") ?: ""
         buildConfigField("String", "GEMINI_API_KEY", "\"$apiKey\"")
-        // 0 = unlimited (debug builds, for the developer).
-        buildConfigField("int", "MESSAGE_LIMIT", "0")
+        // Free messages per device. 0 = unlimited (default).
+        // To build a limited copy for friends:  gradlew assembleRelease -PmessageLimit=3
+        val messageLimit = (project.findProperty("messageLimit") as String?)?.toIntOrNull() ?: 0
+        buildConfigField("int", "MESSAGE_LIMIT", "$messageLimit")
     }
 
     buildTypes {
@@ -34,8 +36,6 @@ android {
             // Signed with the standard Android debug key so the APK installs on any phone
             // when shared directly. (For the Play Store you would switch to your own release key.)
             signingConfig = signingConfigs.getByName("debug")
-            // Release APK (the one shared with friends): only 3 free messages per device.
-            buildConfigField("int", "MESSAGE_LIMIT", "3")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
