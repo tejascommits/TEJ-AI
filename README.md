@@ -37,10 +37,15 @@ Created by **Tejas Londhe** — [LinkedIn](https://www.linkedin.com/in/tejas-lon
    gradlew assembleRelease    # limited to 3 free messages per device
    ```
 
-## About the APK
+## Download
 
-The API key is compiled into the app, so a public APK would expose it. For that reason no
-APK is published in this repository. To try the app, build it with your own key as above, or
-ask the author for a copy.
+**[Download Tej-AI.apk](apk/Tej-AI.apk)** (Android 7.0 and newer)
 
-Release builds are limited to **3 free messages per device**; debug builds are unlimited.
+1. Open the file on your phone and allow installing from your browser or Files app if asked.
+2. If Play Protect warns about an unknown developer, tap **More details → Install anyway**.
+
+This build is limited to **3 free messages per device**. Debug builds made from the source are
+unlimited.
+
+> The AI key used by this APK belongs to the author and is limited in usage. To run the app
+> with your own key, build it from source as described above.
