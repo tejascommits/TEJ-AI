@@ -229,7 +229,10 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
     val listState = rememberLazyListState()
     val messages = chatViewModel.messages
     val isGenerating = chatViewModel.isGenerating
-    val showSuggestions = !isGenerating && !chatViewModel.limitReached && chatViewModel.suggestions.isNotEmpty()
+    val canChat = chatViewModel.hasApiKey(chatViewModel.selectedProvider)
+    val showApiKeySetup = !isGenerating && !chatViewModel.limitReached && !canChat
+    val showSuggestions = !isGenerating && !chatViewModel.limitReached && canChat &&
+        chatViewModel.suggestions.isNotEmpty()
 
     val context = LocalContext.current
     val speech = remember(context) { ReplySpeech(context) }
@@ -361,6 +364,16 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
                         onVisibleReply = chatViewModel::updateVisibleReply
                     )
                 }
+                if (showApiKeySetup) {
+                    item(key = "api-key-setup") {
+                        AiBubble(
+                            message = ChatMessage(0L, API_KEY_SETUP_MESSAGE, isUser = false),
+                            isStreaming = false,
+                            speech = speech,
+                            onVisibleReply = { _, _ -> }
+                        )
+                    }
+                }
                 if (showSuggestions) {
                     item(key = "suggestions") {
                         Suggestions(
@@ -402,12 +415,12 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
                         modifier = Modifier.padding(start = 24.dp, top = 2.dp)
                     )
                 }
-                if (!isGenerating && !chatViewModel.hasApiKey(chatViewModel.selectedProvider)) {
+                if (showApiKeySetup) {
                     TextButton(
                         onClick = { showSettings = true },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Text("Add a ${chatViewModel.selectedProvider.label} API key to chat")
+                        Text("Open API key settings")
                     }
                 } else InputBar(
                     conversationId = chatViewModel.currentChatId,

@@ -74,6 +74,9 @@ const val OCR_PROMPT =
 
 const val OCR_DISPLAY_TEXT = "📄 Extract text from this image"
 
+internal const val API_KEY_SETUP_MESSAGE =
+    "You can add your own Gemini or Groq API key in Settings → API keys and start chatting."
+
 private val GREETINGS = listOf(
     "Yo! Tej AI is live and ready. Ask away! 🔥",
     "Hey there! Tej AI at your service. What's on your mind? 😎",
@@ -515,7 +518,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             messages.add(
                 ChatMessage(
                     id = nextId++,
-                    text = "Add a ${provider.label} API key in Settings to start chatting.",
+                    text = API_KEY_SETUP_MESSAGE,
                     isUser = false,
                     isError = true
                 )
