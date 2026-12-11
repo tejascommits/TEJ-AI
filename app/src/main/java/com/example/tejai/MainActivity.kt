@@ -1,27 +1,57 @@
 package com.example.tejai
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.LayoutDirection
+
 import android.graphics.Bitmap
+import android.content.ActivityNotFoundException
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.IOException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -29,7 +59,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -39,12 +68,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalUriHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.Bundle
@@ -87,8 +118,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -110,6 +146,8 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
@@ -118,7 +156,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tejai.ui.theme.TEJAITheme
-import com.example.tejai.ui.theme.TejColors
+import com.example.tejai.ui.theme.LocalTejColors
+import com.example.tejai.ui.theme.AppAppearance
 import kotlinx.coroutines.delay
 
 private const val LINKEDIN_URL =
@@ -128,7 +167,7 @@ private const val LINKEDIN_URL =
  * Softly fades the top and bottom edges of a scrolling list so content melts into the
  * background instead of being cut off by a hard line.
  */
-private fun Modifier.fadingEdges(top: Dp = 20.dp, bottom: Dp = 16.dp): Modifier = this
+internal fun Modifier.fadingEdges(top: Dp = 20.dp, bottom: Dp = 16.dp): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
@@ -155,8 +194,20 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         setContent {
-            TEJAITheme {
-                TejAiChatApp()
+            val chatViewModel: ChatViewModel = viewModel()
+            val dark = when (chatViewModel.appearance) {
+                AppAppearance.DARK -> true
+                AppAppearance.LIGHT -> false
+                AppAppearance.SYSTEM -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(transparent)
+                    else SystemBarStyle.light(transparent, android.graphics.Color.BLACK)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
+            TEJAITheme(dark = dark) {
+                TejAiChatApp(chatViewModel)
             }
         }
     }
@@ -168,27 +219,80 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
+    val palette = LocalTejColors.current
     var promptInput by remember { mutableStateOf("") }
     var showHistory by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showHistory) { showHistory = false }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showHistory || showSettings) {
+        if (showSettings) showSettings = false else showHistory = false
+    }
     val listState = rememberLazyListState()
     val messages = chatViewModel.messages
     val isGenerating = chatViewModel.isGenerating
     val showSuggestions = !isGenerating && !chatViewModel.limitReached && chatViewModel.suggestions.isNotEmpty()
 
     val context = LocalContext.current
+    val speech = remember(context) { ReplySpeech(context) }
+    DisposableEffect(speech) {
+        speech.connect()
+        onDispose { speech.close() }
+    }
+    LaunchedEffect(chatViewModel.currentChatId, speech) {
+        speech.stop()
+    }
     val scope = rememberCoroutineScope()
     var attachedImage by remember { mutableStateOf<Bitmap?>(null) }
     var loadingImage by remember { mutableStateOf(false) }
+    var pendingPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
     val currentImage = attachedImage
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                loadingImage = true
+    fun attachImage(uri: Uri, temporaryPhoto: File? = null) {
+        loadingImage = true
+        scope.launch {
+            try {
                 val loaded = withContext(Dispatchers.IO) { loadScaledBitmap(context, uri) }
-                attachedImage = loaded ?: attachedImage
+                if (loaded != null) {
+                    attachedImage = loaded
+                } else {
+                    Toast.makeText(context, "Couldn't read the photo.", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                temporaryPhoto?.delete()
                 loadingImage = false
             }
+        }
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) attachImage(uri)
+    }
+    val capturePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val photo = pendingPhotoPath?.let(::File)
+        pendingPhotoPath = null
+        if (photo != null) {
+            if (taken) {
+                attachImage(FileProvider.getUriForFile(context, "${context.packageName}.attachments", photo), photo)
+            } else {
+                photo.delete()
+            }
+        }
+    }
+
+    fun openCamera() {
+        var photo: File? = null
+        try {
+            val directory = File(context.cacheDir, "camera-attachments")
+            directory.mkdirs()
+            photo = File.createTempFile("photo-", ".jpg", directory)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", photo)
+            pendingPhotoPath = photo.absolutePath
+            capturePhoto.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            photo?.delete()
+            pendingPhotoPath = null
+            Toast.makeText(context, "No camera app is available.", Toast.LENGTH_SHORT).show()
+        } catch (_: IOException) {
+            photo?.delete()
+            pendingPhotoPath = null
+            Toast.makeText(context, "Couldn't prepare a photo attachment.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -203,26 +307,24 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
         follow = true
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
-    val followBottom: () -> Unit = {
-        scope.launch {
-            withFrameNanos { }
-            if (follow) {
-                val info = listState.layoutInfo
-                // the newest message (suggestion chips may sit below it)
-                val last = info.visibleItemsInfo.lastOrNull { it.index == messages.lastIndex }
-                if (last != null) {
-                    val bottom = info.viewportEndOffset - info.afterContentPadding
-                    val overflow = last.offset + last.size - bottom
-                    if (overflow > 0) listState.scrollBy(overflow.toFloat())
-                }
-            }
+    // Follow the measured bubble after layout, including when Markdown changes its height.
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            if (!follow) return@snapshotFlow 0
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull { it.index == messages.lastIndex }
+                ?: return@snapshotFlow 0
+            val bottom = info.viewportEndOffset - info.afterContentPadding
+            (last.offset + last.size - bottom).coerceAtLeast(0)
+        }.collectLatest { overflow ->
+            if (follow && overflow > 0) listState.scrollBy(overflow.toFloat())
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(TejColors.BackgroundTop, TejColors.Background)))
+            .background(Brush.verticalGradient(listOf(palette.BackgroundTop, palette.Background)))
     ) {
         Column(
             modifier = Modifier
@@ -232,9 +334,13 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
                 .imePadding()
         ) {
             Header(
+                provider = chatViewModel.selectedProvider,
+                showCreatorCredit = chatViewModel.showCreatorCredit,
                 isGenerating = isGenerating,
+                onSelectProvider = { chatViewModel.selectProvider(it) },
                 onNewChat = { chatViewModel.clearChat() },
-                onHistory = { showHistory = true }
+                onHistory = { if (!showSettings) showHistory = true },
+                onSettings = { if (!showHistory) showSettings = true }
             )
 
             LazyColumn(
@@ -251,14 +357,15 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
                     MessageRow(
                         message = msg,
                         isStreaming = !msg.isUser && msg.id == messages.lastOrNull()?.id && isGenerating,
-                        onReveal = followBottom
+                        speech = speech,
+                        onVisibleReply = chatViewModel::updateVisibleReply
                     )
                 }
                 if (showSuggestions) {
                     item(key = "suggestions") {
                         Suggestions(
                             ideas = chatViewModel.suggestions.toList(),
-                            title = if (chatViewModel.suggestionsAreFollowUps) "ASK NEXT" else "TRY ASKING",
+                            followUps = chatViewModel.suggestionsAreFollowUps,
                             onPick = { chatViewModel.sendMessage(it) }
                         )
                     }
@@ -266,7 +373,7 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
             }
 
             AnimatedVisibility(
-                visible = currentImage != null || loadingImage,
+                visible = !chatViewModel.limitReached && (currentImage != null || loadingImage),
                 enter = expandVertically(
                     animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
                 ) + fadeIn(),
@@ -284,27 +391,40 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
             }
 
             if (chatViewModel.limitReached) {
-                LimitReachedNotice()
+                LimitReachedNotice(BuildConfig.MESSAGE_LIMIT)
             } else {
                 if (chatViewModel.limitEnabled) {
                     val left = chatViewModel.messagesLeft
                     Text(
                         text = if (left == 1) "1 free message left" else "$left free messages left",
-                        color = TejColors.TextSecondary,
+                        color = palette.TextSecondary,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(start = 24.dp, top = 2.dp)
                     )
                 }
-                InputBar(
+                if (!isGenerating && !chatViewModel.hasApiKey(chatViewModel.selectedProvider)) {
+                    TextButton(
+                        onClick = { showSettings = true },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("Add a ${chatViewModel.selectedProvider.label} API key to chat")
+                    }
+                } else InputBar(
+                    conversationId = chatViewModel.currentChatId,
                     value = promptInput,
                     onValueChange = { promptInput = it },
                     isGenerating = isGenerating,
                     hasImage = currentImage != null,
-                    onAttach = {
+                    loadingImage = loadingImage,
+                    onChoosePhoto = {
                         pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
+                    onTakePhoto = ::openCamera,
+                    onStop = chatViewModel::stopReply,
                     onSend = {
-                        if ((promptInput.isNotBlank() || currentImage != null) && !isGenerating) {
+                        if ((promptInput.isNotBlank() || currentImage != null) &&
+                            !isGenerating && !chatViewModel.clearingHistory
+                        ) {
                             chatViewModel.sendMessage(promptInput, currentImage)
                             promptInput = ""
                             attachedImage = null
@@ -317,9 +437,9 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
         AnimatedVisibility(
             visible = showHistory,
             enter = slideInHorizontally(
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                animationSpec = tween(durationMillis = HeaderPanelSlideMillis),
                 initialOffsetX = { it }
-            ) + fadeIn(),
+            ) + fadeIn(animationSpec = tween(durationMillis = HeaderPanelSlideMillis)),
             exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
         ) {
             HistoryPanel(
@@ -339,6 +459,39 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
                 onClose = { showHistory = false }
             )
         }
+
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = HeaderPanelSlideMillis),
+                initialOffsetX = { it }
+            ) + fadeIn(animationSpec = tween(durationMillis = HeaderPanelSlideMillis)),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+        ) {
+            SettingsPanel(
+                appearance = chatViewModel.appearance,
+                onAppearanceChange = chatViewModel::selectAppearance,
+                showCreatorCredit = chatViewModel.showCreatorCredit,
+                onCreatorCreditChange = chatViewModel::setCreatorCreditVisible,
+                hasApiKey = chatViewModel::hasApiKey,
+                hasSavedApiKey = chatViewModel::hasSavedApiKey,
+                onSaveApiKey = chatViewModel::setApiKey,
+                memories = chatViewModel.savedMemories,
+                onAddMemory = chatViewModel::saveMemory,
+                onForgetMemory = chatViewModel::forgetMemory,
+                savedChatCount = chatViewModel.conversations.size,
+                canClearHistory = chatViewModel.canClearHistory,
+                clearingHistory = chatViewModel.clearingHistory,
+                clearHistoryFailed = chatViewModel.clearHistoryFailed,
+                onClearHistory = {
+                    chatViewModel.clearAllHistory {
+                        promptInput = ""
+                        attachedImage = null
+                    }
+                },
+                onClose = { showSettings = false }
+            )
+        }
     }
 }
 
@@ -346,82 +499,267 @@ fun TejAiChatApp(chatViewModel: ChatViewModel = viewModel()) {
 // Header
 // ---------------------------------------------------------------------------------------------
 
+private const val HeaderIconTurnMillis = 150
+private const val HeaderPanelSlideMillis = 160
+
 @Composable
-private fun Header(isGenerating: Boolean, onNewChat: () -> Unit, onHistory: () -> Unit) {
+private fun Header(
+    provider: AiProvider,
+    showCreatorCredit: Boolean,
+    isGenerating: Boolean,
+    onSelectProvider: (AiProvider) -> Unit,
+    onNewChat: () -> Unit,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit
+) {
+    val palette = LocalTejColors.current
     val uriHandler = LocalUriHandler.current
-    Row(
+    val gearRotation = remember { Animatable(0f) }
+    val clockRotation = remember { Animatable(0f) }
+    val penProgress = remember { Animatable(0f) }
+    val headerScope = rememberCoroutineScope()
+    val animatingAction = gearRotation.isRunning || clockRotation.isRunning || penProgress.isRunning
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Avatar(size = 42.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                // Only the name + credit open the creator's LinkedIn profile.
-                CreatorLink(onClick = { runCatching { uriHandler.openUri(LINKEDIN_URL) } })
-                Spacer(Modifier.height(HEADER_GAP_STATUS))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusDot(busy = isGenerating)
-                    Spacer(Modifier.width(6.dp))
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Avatar(size = 42.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    // Only the name + credit open the creator's LinkedIn profile.
+                    CreatorLink(showCredit = showCreatorCredit, onClick = { runCatching { uriHandler.openUri(LINKEDIN_URL) } })
+                    Spacer(Modifier.height(HeaderLineGap))
                     Text(
-                        text = if (isGenerating) "Thinking…" else "Online · gemini-3.5-flash-lite",
-                        color = TejColors.TextSecondary,
+                        text = provider.modelLabel,
+                        color = palette.TextSecondary,
                         style = tightLine(12.sp, 13.sp),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+
+            Spacer(Modifier.width(8.dp))
+
+            RoundIconButton(
+                onClick = {
+                    if (!animatingAction) {
+                        headerScope.launch {
+                            penProgress.animateTo(1f, tween(durationMillis = 330))
+                            penProgress.snapTo(0f)
+                            onNewChat()
+                        }
+                    }
+                },
+                enabled = !isGenerating,
+                label = "New chat"
+            ) {
+                NewChatIcon(
+                    tint = palette.TextPrimary.copy(alpha = if (isGenerating) 0.4f else 1f),
+                    writeProgress = { penProgress.value }
+                )
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            RoundIconButton(
+                onClick = {
+                    if (!animatingAction) {
+                        headerScope.launch {
+                            clockRotation.animateTo(360f, tween(durationMillis = HeaderIconTurnMillis))
+                            clockRotation.snapTo(0f)
+                            onHistory()
+                        }
+                    }
+                },
+                label = "Chat history"
+            ) {
+                HistoryIcon(palette.TextPrimary, handRotation = { clockRotation.value })
+            }
+
+            Spacer(Modifier.width(6.dp))
+
+            RoundIconButton(
+                onClick = {
+                    if (!animatingAction) {
+                        headerScope.launch {
+                            gearRotation.animateTo(
+                                gearRotation.value + 90f,
+                                tween(durationMillis = HeaderIconTurnMillis)
+                            )
+                            onSettings()
+                        }
+                    }
+                },
+                label = "Settings"
+            ) {
+                SettingsIcon(palette.TextPrimary, Modifier.graphicsLayer { rotationZ = gearRotation.value })
+            }
         }
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        RoundIconButton(onClick = onHistory) { HistoryIcon(TejColors.TextPrimary) }
-
-        Spacer(Modifier.width(8.dp))
-
-        val pill = RoundedCornerShape(20.dp)
-        Text(
-            text = "New chat",
-            color = TejColors.TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .alpha(if (isGenerating) 0.4f else 1f)
-                .clip(pill)
-                .background(TejColors.SurfaceHigh)
-                .border(1.dp, TejColors.Outline, pill)
-                .clickable(enabled = !isGenerating, onClick = onNewChat)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ProviderSwitcher(
+            selected = provider,
+            enabled = !isGenerating,
+            onSelect = onSelectProvider,
+            modifier = Modifier.align(Alignment.End)
         )
     }
 }
 
-/**
- * "Tej AI" + "Created By Tejas Londhe": the only tappable spot that opens the LinkedIn profile.
- * Animations: springy squish while pressed, a slow colour shimmer on the credit line, and a
- * small arrow that gently nudges to hint that it is a link.
- */
 @Composable
-private fun CreatorLink(onClick: () -> Unit) {
+private fun NewChatIcon(tint: Color, writeProgress: () -> Float) {
+    Canvas(Modifier.size(19.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val note = Path().apply {
+            moveTo(w * 0.51f, h * 0.17f)
+            lineTo(w * 0.23f, h * 0.17f)
+            quadraticTo(w * 0.12f, h * 0.17f, w * 0.12f, h * 0.28f)
+            lineTo(w * 0.12f, h * 0.78f)
+            quadraticTo(w * 0.12f, h * 0.89f, w * 0.23f, h * 0.89f)
+            lineTo(w * 0.73f, h * 0.89f)
+            quadraticTo(w * 0.84f, h * 0.89f, w * 0.84f, h * 0.78f)
+            lineTo(w * 0.84f, h * 0.51f)
+        }
+        val pencil = Path().apply {
+            moveTo(w * 0.40f, h * 0.61f)
+            lineTo(w * 0.45f, h * 0.42f)
+            lineTo(w * 0.77f, h * 0.10f)
+            quadraticTo(w * 0.81f, h * 0.06f, w * 0.85f, h * 0.10f)
+            lineTo(w * 0.91f, h * 0.16f)
+            quadraticTo(w * 0.95f, h * 0.20f, w * 0.91f, h * 0.24f)
+            lineTo(w * 0.59f, h * 0.56f)
+            close()
+        }
+        drawPath(note, tint, style = stroke)
+        val progress = writeProgress()
+        val contact = minOf(progress, 1f - progress).div(0.24f).coerceIn(0f, 1f)
+        val written = ((progress - 0.24f) / 0.52f).coerceIn(0f, 1f)
+        if (written > 0f && contact > 0f) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.20f, h * 0.70f),
+                end = Offset(w * (0.20f + 0.20f * written), h * 0.70f),
+                strokeWidth = stroke.width,
+                cap = StrokeCap.Round,
+                alpha = contact
+            )
+        }
+        translate(left = -w * 0.20f * (1f - written) * contact, top = h * 0.09f * contact) {
+            drawPath(pencil, tint, style = stroke)
+        }
+    }
+}
+
+@Composable
+private fun ProviderSwitcher(
+    selected: AiProvider,
+    enabled: Boolean,
+    onSelect: (AiProvider) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalTejColors.current
+    val spacing = 2.dp
+    var geminiWidth by remember { mutableStateOf(0) }
+    val selection by animateFloatAsState(
+        targetValue = if (selected == AiProvider.GEMINI) 0f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "provider highlight"
+    )
+    Row(
+        modifier = modifier
+            .selectableGroup()
+            .alpha(if (enabled) 1f else 0.55f)
+            .clip(CircleShape)
+            .background(palette.Surface)
+            .border(1.dp, palette.Outline, CircleShape)
+            .padding(2.dp)
+            .drawBehind {
+                val firstWidth = geminiWidth.toFloat()
+                val secondStart = firstWidth + spacing.toPx()
+                if (firstWidth <= 0f || secondStart >= size.width) return@drawBehind
+
+                val progress = selection.coerceIn(0f, 1f)
+                val width = firstWidth + (size.width - secondStart - firstWidth) * progress
+                val start = secondStart * progress
+                val left = if (layoutDirection == LayoutDirection.Rtl) size.width - start - width else start
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(palette.UserStart, palette.UserEnd),
+                        startX = left,
+                        endX = left + width
+                    ),
+                    topLeft = Offset(left, 0f),
+                    size = Size(width, size.height),
+                    cornerRadius = CornerRadius(size.height / 2f)
+                )
+            },
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AiProvider.entries.forEach { option ->
+            val isSelected = option == selected
+            Row(
+                modifier = Modifier
+                    .onSizeChanged { if (option == AiProvider.GEMINI) geminiWidth = it.width }
+                    .clip(CircleShape)
+                    .selectable(selected = isSelected, enabled = enabled, role = Role.Tab) {
+                        if (!isSelected) onSelect(option)
+                    }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val logo = when (option) {
+                    AiProvider.GEMINI -> R.drawable.ic_provider_gemini
+                    AiProvider.GROQ -> R.drawable.ic_provider_groq
+                }
+                Image(
+                    painter = painterResource(logo),
+                    contentDescription = if (isSelected) null else option.label,
+                    colorFilter = if (!palette.isDark && !isSelected) {
+                        ColorFilter.tint(if (option == AiProvider.GEMINI) palette.Accent else Color(0xFFBA3E29))
+                    } else null,
+                    modifier = Modifier.size(20.dp)
+                )
+                AnimatedVisibility(
+                    visible = isSelected,
+                    enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut()
+                ) {
+                    Text(
+                        text = option.label,
+                        modifier = Modifier.padding(start = 4.dp),
+                        color = Color.White,
+                        style = tightLine(11.sp, 14.sp),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreatorLink(showCredit: Boolean, onClick: () -> Unit) {
+    val palette = LocalTejColors.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "press"
-    )
-
-    val transition = rememberInfiniteTransition(label = "creator")
-    val tint by transition.animateColor(
-        initialValue = TejColors.Accent,
-        targetValue = TejColors.AccentAlt,
-        animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse),
-        label = "tint"
     )
 
     Column(
@@ -435,25 +773,83 @@ private fun CreatorLink(onClick: () -> Unit) {
             .padding(end = 10.dp)
     ) {
         Text(
-            text = "Tej AI",
-            color = TejColors.TextPrimary,
+            text = "TEJ AI",
+            color = palette.TextPrimary,
             style = tightLine(20.sp, 22.sp),
-            fontWeight = FontWeight.Bold
+            fontFamily = FontFamily(Font(R.font.playfair_display_regular))
         )
-        Spacer(Modifier.height(HEADER_GAP_TITLE))
-        Text(
-            text = "Created By Tejas Londhe",
-            color = tint,
-            style = tightLine(11.sp, 13.sp),
-            fontWeight = FontWeight.Medium
-        )
+        AnimatedVisibility(
+            visible = showCredit,
+            enter = expandVertically(tween(160)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+        ) {
+            Column(Modifier.padding(top = HeaderLineGap)) { CreatorCredit() }
+        }
     }
 }
 
-// Header line spacing: line boxes are exactly as tall as their line height (no hidden font padding),
-// so these gaps are the real, equal-looking gaps between "Tej AI", the credit and the status line.
-private val HEADER_GAP_TITLE = 5.dp
-private val HEADER_GAP_STATUS = 5.dp
+@Composable
+private fun CreatorCredit() {
+    val palette = LocalTejColors.current
+    val online = rememberInternetAvailable()
+    val tint = if (online) {
+        rememberInfiniteTransition(label = "creator").animateColor(
+            initialValue = palette.Accent,
+            targetValue = palette.AccentAlt,
+            animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse),
+            label = "tint"
+        ).value
+    } else {
+        Color.White
+    }
+    Text(
+        text = "Created By Tejas Londhe",
+        modifier = if (!online && !palette.isDark) {
+            Modifier.background(Color(0xFF333852), RoundedCornerShape(4.dp)).padding(horizontal = 3.dp)
+        } else Modifier,
+        color = tint,
+        style = tightLine(11.sp, 13.sp),
+        fontWeight = FontWeight.Medium
+    )
+}
+
+@Composable
+private fun rememberInternetAvailable(): Boolean {
+    val context = LocalContext.current
+    val connectivity = remember(context) {
+        context.getSystemService(ConnectivityManager::class.java)
+    }
+
+    fun hasInternet(): Boolean =
+        connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+
+    var online by remember(connectivity) { mutableStateOf(hasInternet()) }
+    DisposableEffect(connectivity) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        var observing = true
+        val refresh = Runnable { if (observing) online = hasInternet() }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                mainHandler.post(refresh)
+            }
+
+            override fun onLost(network: Network) {
+                mainHandler.post(refresh)
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        refresh.run()
+        onDispose {
+            observing = false
+            connectivity.unregisterNetworkCallback(callback)
+            mainHandler.removeCallbacks(refresh)
+        }
+    }
+    return online
+}
+
+private val HeaderLineGap = 2.dp
 
 private fun tightLine(size: TextUnit, lineHeight: TextUnit) = TextStyle(
     fontSize = size,
@@ -467,36 +863,19 @@ private fun tightLine(size: TextUnit, lineHeight: TextUnit) = TextStyle(
 
 @Composable
 private fun Avatar(size: Dp) {
+    val palette = LocalTejColors.current
     Image(
-        painter = painterResource(R.drawable.tej_logo),
+        painter = painterResource(R.mipmap.ic_launcher_foreground),
         contentDescription = "Tej AI logo",
-        contentScale = ContentScale.Crop,
+        colorFilter = if (palette.isDark) null else ColorFilter.tint(palette.TextPrimary),
+        contentScale = ContentScale.Fit,
         modifier = Modifier
             .size(size)
-            .border(1.dp, TejColors.Outline, CircleShape)
-            .clip(CircleShape)
             .graphicsLayer {
-                // zoom in a little so the logo fills the circle
-                scaleX = 1.2f
-                scaleY = 1.2f
+                // Offset the safe-area padding built into the launcher foreground.
+                scaleX = 1.7f
+                scaleY = 1.7f
             }
-    )
-}
-
-@Composable
-private fun StatusDot(busy: Boolean) {
-    val transition = rememberInfiniteTransition(label = "status")
-    val pulse by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-        label = "pulse"
-    )
-    Box(
-        modifier = Modifier
-            .size(8.dp)
-            .alpha(if (busy) pulse else 1f)
-            .background(if (busy) TejColors.Accent else TejColors.Online, CircleShape)
     )
 }
 
@@ -505,11 +884,16 @@ private fun StatusDot(busy: Boolean) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun MessageRow(message: ChatMessage, isStreaming: Boolean, onReveal: () -> Unit) {
+private fun MessageRow(
+    message: ChatMessage,
+    isStreaming: Boolean,
+    speech: ReplySpeech,
+    onVisibleReply: (Long, String) -> Unit
+) {
     if (message.isUser) {
         UserBubble(message.id, message.text, message.image)
     } else {
-        AiBubble(message, isStreaming, onReveal)
+        AiBubble(message, isStreaming, speech, onVisibleReply)
     }
 }
 
@@ -563,6 +947,7 @@ private fun wordEndOffsets(text: String): IntArray {
 
 @Composable
 private fun UserBubble(id: Long, text: String, image: Bitmap?) {
+    val palette = LocalTejColors.current
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Box(
@@ -574,7 +959,7 @@ private fun UserBubble(id: Long, text: String, image: Bitmap?) {
                 )
                 .padding(start = 48.dp)
                 .clip(shape)
-                .background(Brush.linearGradient(listOf(TejColors.UserStart, TejColors.UserEnd)))
+                .background(Brush.linearGradient(listOf(palette.UserStart, palette.UserEnd)))
                 .padding(horizontal = 16.dp, vertical = 11.dp)
         ) {
             Column {
@@ -601,13 +986,19 @@ private fun UserBubble(id: Long, text: String, image: Bitmap?) {
 }
 
 @Composable
-private fun AiBubble(message: ChatMessage, isStreaming: Boolean, onReveal: () -> Unit) {
+private fun AiBubble(
+    message: ChatMessage,
+    isStreaming: Boolean,
+    speech: ReplySpeech,
+    onVisibleReply: (Long, String) -> Unit
+) {
+    val palette = LocalTejColors.current
     val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
+    var copyFeedback by remember { mutableIntStateOf(0) }
+    LaunchedEffect(copyFeedback) {
+        if (copyFeedback > 0) {
             delay(1500)
-            copied = false
+            copyFeedback = 0
         }
     }
 
@@ -619,78 +1010,91 @@ private fun AiBubble(message: ChatMessage, isStreaming: Boolean, onReveal: () ->
     val wordEnds = remember(message.text) { wordEndOffsets(message.text) }
     val latestEnds by rememberUpdatedState(wordEnds)
     val latestStreaming by rememberUpdatedState(isStreaming)
-    val latestOnReveal by rememberUpdatedState(onReveal)
-    LaunchedEffect(message.id) {
-        if (revealed == Int.MAX_VALUE) return@LaunchedEffect
+    LaunchedEffect(message.id, message.animate) {
+        if (!message.animate || revealed == Int.MAX_VALUE) return@LaunchedEffect
         while (true) {
             val total = latestEnds.size
             if (revealed < total) {
-                revealed++
-                latestOnReveal()
                 val backlog = total - revealed
-                // speed up when far behind the network so it never lags
-                delay(if (backlog > 60) 8L else if (backlog > 25) 18L else 38L)
+                revealed += when {
+                    backlog > 30 -> 4
+                    backlog > 12 -> 2
+                    else -> 1
+                }
+                delay(22)
             } else if (!latestStreaming) {
                 revealed = Int.MAX_VALUE
                 break
             } else {
-                delay(30)
+                delay(20)
             }
         }
     }
-    val finished = revealed == Int.MAX_VALUE
+    val finished = !message.animate || revealed == Int.MAX_VALUE
     val visibleText = when {
-        revealed >= wordEnds.size -> message.text
+        finished || revealed >= wordEnds.size -> message.text
         revealed <= 0 -> ""
         else -> message.text.substring(0, wordEnds[revealed - 1])
     }
+    if (isStreaming) SideEffect { onVisibleReply(message.id, visibleText) }
+    val showTypingDots = !message.isError && visibleText.isEmpty()
 
     val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
-    val background = if (message.isError) TejColors.ErrorBg else TejColors.Surface
-    val borderColor = if (message.isError) TejColors.ErrorBorder else TejColors.Outline
+    val background = if (message.isError) palette.ErrorBg else palette.Surface
+    val borderColor = if (message.isError) palette.ErrorBorder else palette.Outline
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(end = 24.dp),
-        verticalAlignment = Alignment.Top
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(end = ReplyEndInset)
     ) {
-        Avatar(size = 30.dp)
-        Spacer(Modifier.width(10.dp))
         Column(
             modifier = Modifier
-                .weight(1f, fill = false)
-                .clip(shape)
+                .drawWithCache {
+                    val bubblePath = Path().apply {
+                        addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache))
+                    }
+                    onDrawWithContent {
+                        clipPath(bubblePath) { this@onDrawWithContent.drawContent() }
+                    }
+                }
                 .background(background)
                 .border(1.dp, borderColor, shape)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(
+                    horizontal = if (showTypingDots) 12.dp else 14.dp,
+                    vertical = if (showTypingDots) 4.dp else 10.dp
+                )
         ) {
             when {
                 message.isError -> Text(
                     text = message.text,
-                    color = TejColors.ErrorText,
+                    color = palette.ErrorText,
                     fontSize = 15.sp,
                     lineHeight = 22.sp
                 )
 
-                visibleText.isEmpty() -> TypingDots()
+                showTypingDots -> TypingDots()
 
                 else -> {
-                    // Copy icon sits in the bubble's top-right corner; the text leaves room for it.
-                    Box {
-                        Box(modifier = Modifier.padding(end = 28.dp)) {
-                            SelectionContainer { MarkdownText(visibleText) }
+                    val actionsEnabled = !isStreaming && finished
+                    val speaking = speech.activeMessageId == message.id
+                    Row(verticalAlignment = Alignment.Top) {
+                        Box(Modifier.weight(1f, fill = false).padding(top = 4.dp)) {
+                            SelectionContainer {
+                                MarkdownText(visibleText)
+                            }
                         }
+                        Spacer(Modifier.width(6.dp))
+                        SpeakButton(
+                            speaking = speaking,
+                            enabled = actionsEnabled || speaking,
+                            onClick = { if (speaking) speech.stop() else speech.speak(message) }
+                        )
                         CopyButton(
-                            copied = copied,
-                            enabled = !isStreaming && finished,
+                            copied = copyFeedback > 0,
+                            enabled = actionsEnabled,
                             onClick = {
                                 clipboard.setText(AnnotatedString(message.text))
-                                copied = true
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 6.dp, y = (-4).dp)
+                                copyFeedback++
+                            }
                         )
                     }
                 }
@@ -699,21 +1103,91 @@ private fun AiBubble(message: ChatMessage, isStreaming: Boolean, onReveal: () ->
     }
 }
 
+@Composable
+private fun SpeakButton(speaking: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val palette = LocalTejColors.current
+    Box(
+        modifier = Modifier.size(32.dp)
+            .alpha(if (enabled) 1f else 0.3f)
+            .clip(CircleShape)
+            .semantics { contentDescription = if (speaking) "Stop reading reply" else "Read reply aloud" }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Crossfade(speaking, animationSpec = tween(160), label = "speechIcon") { playing ->
+            Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                if (playing) {
+                    val pulse by rememberInfiniteTransition(label = "speechPulse").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(tween(850)),
+                        label = "speechRing"
+                    )
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = palette.Accent,
+                            radius = (9f + 5f * pulse).dp.toPx(),
+                            alpha = 0.65f * (1f - pulse),
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                    }
+                    Box(Modifier.size(11.dp).background(palette.Accent, RoundedCornerShape(2.dp)))
+                } else {
+                    SpeakerGlyph(palette.TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeakerGlyph(tint: Color) {
+    Canvas(Modifier.size(17.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val cone = Path().apply {
+            moveTo(w * 0.08f, h * 0.37f)
+            lineTo(w * 0.24f, h * 0.37f)
+            lineTo(w * 0.49f, h * 0.14f)
+            lineTo(w * 0.49f, h * 0.86f)
+            lineTo(w * 0.24f, h * 0.63f)
+            lineTo(w * 0.08f, h * 0.63f)
+            close()
+        }
+        drawPath(cone, tint, style = stroke)
+        for (radius in listOf(0.20f, 0.35f)) {
+            drawArc(
+                color = tint, startAngle = -50f, sweepAngle = 100f, useCenter = false,
+                topLeft = Offset(w * (0.59f - radius), h * (0.50f - radius)),
+                size = Size(w * radius * 2f, h * radius * 2f), style = stroke
+            )
+        }
+    }
+}
+
 /** Copy icon (two overlapping sheets); turns into a green check for a moment after copying. */
 @Composable
 private fun CopyButton(copied: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalTejColors.current
     val pop by animateFloatAsState(
         targetValue = if (copied) 1.15f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "copyPop"
     )
-    val tint = if (copied) TejColors.Online else TejColors.TextSecondary
+    val checkProgress by animateFloatAsState(
+        targetValue = if (copied) 1f else 0f,
+        animationSpec = tween(190),
+        label = "copyCheck"
+    )
+    val tint = if (copied) palette.Online else palette.TextSecondary
     Box(
         modifier = modifier
             .size(32.dp)
             .alpha(if (enabled) 1f else 0.3f)
             .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .semantics { contentDescription = if (copied) "Reply copied" else "Copy reply" }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Canvas(
@@ -728,7 +1202,13 @@ private fun CopyButton(copied: Boolean, enabled: Boolean, onClick: () -> Unit, m
                     lineTo(size.width * 0.40f, size.height * 0.82f)
                     lineTo(size.width * 0.90f, size.height * 0.20f)
                 }
-                drawPath(check, tint, style = Stroke(width = w * 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val measure = PathMeasure().apply { setPath(check, forceClosed = false) }
+                val visibleCheck = Path()
+                measure.getSegment(0f, checkProgress * measure.length, visibleCheck)
+                drawPath(
+                    visibleCheck, tint,
+                    style = Stroke(width = w * 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
             } else {
                 val r = CornerRadius(2.5.dp.toPx())
                 val sheet = Size(size.width * 0.64f, size.height * 0.68f)
@@ -740,7 +1220,7 @@ private fun CopyButton(copied: Boolean, enabled: Boolean, onClick: () -> Unit, m
                 )
                 // front sheet (filled with bubble colour so it hides the back one's overlap)
                 drawRoundRect(
-                    color = TejColors.Surface,
+                    color = palette.Surface,
                     topLeft = Offset(size.width * 0.32f, size.height * 0.28f),
                     size = sheet, cornerRadius = r
                 )
@@ -756,6 +1236,7 @@ private fun CopyButton(copied: Boolean, enabled: Boolean, onClick: () -> Unit, m
 
 @Composable
 private fun TypingDots() {
+    val palette = LocalTejColors.current
     val transition = rememberInfiniteTransition(label = "typing")
     Row(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -777,41 +1258,46 @@ private fun TypingDots() {
                 modifier = Modifier
                     .size(8.dp)
                     .alpha(dotAlpha)
-                    .background(TejColors.TextSecondary, CircleShape)
+                    .background(palette.TextSecondary, CircleShape)
             )
         }
     }
 }
 
+private val ReplyEndInset = 24.dp
+
 @Composable
-private fun Suggestions(ideas: List<Suggestion>, title: String, onPick: (String) -> Unit) {
+private fun Suggestions(ideas: List<Suggestion>, followUps: Boolean, onPick: (String) -> Unit) {
+    val palette = LocalTejColors.current
     val chip = RoundedCornerShape(16.dp)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 40.dp),
+        modifier = Modifier.fillMaxWidth().padding(end = if (followUps) ReplyEndInset else 0.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = title,
-            color = TejColors.TextSecondary,
+            text = if (followUps) "ASK NEXT" else "TRY ASKING",
+            color = palette.TextSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.sp,
             modifier = Modifier.padding(bottom = 2.dp)
         )
         ideas.forEach { (emoji, prompt) ->
-            Text(
-                text = "$emoji  $prompt",
-                color = TejColors.TextPrimary,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .clip(chip)
-                    .background(TejColors.Surface)
-                    .border(1.dp, TejColors.Outline, chip)
-                    .clickable { onPick(prompt) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            val itemModifier = Modifier
+                .then(if (followUps) Modifier.fillMaxWidth() else Modifier)
+                .clip(chip)
+                .background(palette.Surface)
+                .border(1.dp, palette.Outline, chip)
+                .clickable { onPick(prompt) }
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+            if (followUps) {
+                Row(itemModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(emoji, fontSize = 14.sp)
+                    Text(prompt, color = palette.TextPrimary, fontSize = 14.sp)
+                }
+            } else {
+                Text("$emoji  $prompt", modifier = itemModifier, color = palette.TextPrimary, fontSize = 14.sp)
+            }
         }
     }
 }
@@ -821,65 +1307,128 @@ private fun Suggestions(ideas: List<Suggestion>, title: String, onPick: (String)
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun LimitReachedNotice() {
+private fun LimitReachedNotice(messageLimit: Int) {
+    val palette = LocalTejColors.current
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .clip(shape)
-            .background(TejColors.Surface)
-            .border(1.dp, TejColors.Outline, shape)
+            .background(palette.Surface)
+            .border(1.dp, palette.Outline, shape)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Free limit reached",
-            color = TejColors.TextPrimary,
+            text = "Chat locked",
+            color = palette.TextPrimary,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "You've used all 3 free messages on this device. Thanks for trying Tej AI!",
-            color = TejColors.TextSecondary,
+            text = "You've used all $messageLimit messages on this device. " +
+                "Thanks for testing my app! I hope I'll be able to build more projects like this in the future.",
+            color = palette.TextSecondary,
             fontSize = 13.sp,
             textAlign = TextAlign.Center
         )
     }
 }
 
+private enum class PhotoSource { CAMERA, GALLERY }
+
 @Composable
 private fun InputBar(
+    conversationId: Long,
     value: String,
     onValueChange: (String) -> Unit,
     isGenerating: Boolean,
     hasImage: Boolean,
-    onAttach: () -> Unit,
+    loadingImage: Boolean,
+    onChoosePhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onStop: () -> Unit,
     onSend: () -> Unit
 ) {
+    val palette = LocalTejColors.current
     val canSend = (value.isNotBlank() || hasImage) && !isGenerating
     val barShape = RoundedCornerShape(28.dp)
+    var sendRequested by remember(conversationId) { mutableStateOf(false) }
+    val sendProgress = remember(conversationId) { Animatable(0f) }
+    val maySend by rememberUpdatedState(canSend)
+    val sendMessage by rememberUpdatedState(onSend)
+    var pendingPhotoSource by remember { mutableStateOf<PhotoSource?>(null) }
+    val canAttach = !isGenerating && !loadingImage && !sendRequested
+    val mayLaunchAttachment by rememberUpdatedState(canAttach)
+    val openCamera by rememberUpdatedState(onTakePhoto)
+    val openGallery by rememberUpdatedState(onChoosePhoto)
+    val photoPulse = remember { Animatable(0f) }
+
+    fun requestSend() {
+        if (canSend && !sendRequested && pendingPhotoSource == null) sendRequested = true
+    }
+
+    LaunchedEffect(conversationId, sendRequested) {
+        if (!sendRequested) return@LaunchedEffect
+        try {
+            sendProgress.animateTo(1f, tween(durationMillis = 140))
+            if (maySend) sendMessage()
+            sendProgress.snapTo(0f)
+        } finally {
+            sendRequested = false
+        }
+    }
+
+    LaunchedEffect(pendingPhotoSource) {
+        val source = pendingPhotoSource ?: return@LaunchedEffect
+        try {
+            photoPulse.animateTo(0f, keyframes {
+                durationMillis = 160
+                0f at 0
+                1f at 70
+            })
+            if (mayLaunchAttachment) {
+                when (source) {
+                    PhotoSource.CAMERA -> openCamera()
+                    PhotoSource.GALLERY -> openGallery()
+                }
+            }
+        } finally {
+            pendingPhotoSource = null
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .clip(barShape)
-            .background(TejColors.Surface)
-            .border(1.dp, TejColors.Outline, barShape)
+            .background(palette.Surface)
+            .border(1.dp, palette.Outline, barShape)
             .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (hasImage) TejColors.InlineCodeBg else TejColors.SurfaceHigh)
-                .clickable(enabled = !isGenerating, onClick = onAttach),
-            contentAlignment = Alignment.Center
-        ) {
-            ImageGlyph(tint = if (hasImage) TejColors.Accent else TejColors.TextSecondary)
+        PhotoButton(
+            label = "Take photo",
+            enabled = canAttach,
+            onClick = { if (pendingPhotoSource == null) pendingPhotoSource = PhotoSource.CAMERA }
+        ) { tint ->
+            CameraGlyph(tint) { if (pendingPhotoSource == PhotoSource.CAMERA) photoPulse.value else 0f }
+        }
+        Spacer(Modifier.width(4.dp))
+        PhotoButton(
+            label = "Choose from gallery",
+            enabled = canAttach,
+            highlighted = hasImage,
+            onClick = { if (pendingPhotoSource == null) pendingPhotoSource = PhotoSource.GALLERY }
+        ) { tint ->
+            ImageGlyph(tint, Modifier.graphicsLayer {
+                val lift = if (pendingPhotoSource == PhotoSource.GALLERY) photoPulse.value else 0f
+                translationY = -3.dp.toPx() * lift
+                rotationZ = -10f * lift
+            })
         }
 
         BasicTextField(
@@ -888,17 +1437,17 @@ private fun InputBar(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            textStyle = TextStyle(color = TejColors.TextPrimary, fontSize = 16.sp, lineHeight = 22.sp),
-            cursorBrush = SolidColor(TejColors.Accent),
+            textStyle = TextStyle(color = palette.TextPrimary, fontSize = 16.sp, lineHeight = 22.sp),
+            cursorBrush = SolidColor(palette.Accent),
             maxLines = 5,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() }),
+            keyboardActions = KeyboardActions(onSend = { requestSend() }),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) {
                         Text(
                             text = if (hasImage) "Ask about this image…" else "Message Tej AI…",
-                            color = TejColors.TextSecondary,
+                            color = palette.TextSecondary,
                             fontSize = 16.sp
                         )
                     }
@@ -909,27 +1458,37 @@ private fun InputBar(
 
         Spacer(Modifier.width(8.dp))
 
-        val sendBackground = if (canSend) {
-            Brush.linearGradient(listOf(TejColors.UserStart, TejColors.UserEnd))
+        val sendBackground = if (isGenerating) {
+            SolidColor(palette.UserEnd)
+        } else if (canSend) {
+            Brush.linearGradient(listOf(palette.UserStart, palette.UserEnd))
         } else {
-            SolidColor(TejColors.SurfaceHigh)
+            SolidColor(palette.SurfaceHigh)
         }
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(sendBackground)
-                .clickable(enabled = canSend, onClick = onSend),
+                .semantics { contentDescription = if (isGenerating) "Stop response" else "Send message" }
+                .clickable(enabled = isGenerating || canSend, role = Role.Button) {
+                    if (isGenerating) onStop() else requestSend()
+                },
             contentAlignment = Alignment.Center
         ) {
             if (isGenerating) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = TejColors.Accent
-                )
+                Box(Modifier.size(14.dp).background(Color.White, RoundedCornerShape(3.dp)))
             } else {
-                SendArrow(tint = if (canSend) Color.White else TejColors.TextSecondary)
+                SendArrow(
+                    tint = if (canSend) Color.White else palette.TextSecondary,
+                    modifier = Modifier.graphicsLayer {
+                        val flight = sendProgress.value
+                        translationY = -9.dp.toPx() * flight
+                        scaleX = 1f + 0.12f * flight
+                        scaleY = scaleX
+                        alpha = 1f - 0.65f * flight
+                    }
+                )
             }
         }
     }
@@ -942,6 +1501,7 @@ private fun AttachmentPreview(
     onRemove: () -> Unit,
     onExtractText: () -> Unit
 ) {
+    val palette = LocalTejColors.current
     val thumbShape = RoundedCornerShape(14.dp)
     val pill = RoundedCornerShape(20.dp)
 
@@ -960,8 +1520,8 @@ private fun AttachmentPreview(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(thumbShape)
-                    .background(TejColors.Surface)
-                    .border(1.dp, TejColors.Outline, thumbShape),
+                    .background(palette.Surface)
+                    .border(1.dp, palette.Outline, thumbShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (image != null) {
@@ -976,7 +1536,7 @@ private fun AttachmentPreview(
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.dp,
-                        color = TejColors.Accent
+                        color = palette.Accent
                     )
                 }
             }
@@ -986,12 +1546,12 @@ private fun AttachmentPreview(
                         .align(Alignment.TopEnd)
                         .size(22.dp)
                         .clip(CircleShape)
-                        .background(TejColors.SurfaceHigh)
-                        .border(1.dp, TejColors.Outline, CircleShape)
+                        .background(palette.SurfaceHigh)
+                        .border(1.dp, palette.Outline, CircleShape)
                         .clickable(onClick = onRemove),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "✕", color = TejColors.TextPrimary, fontSize = 10.sp)
+                    Text(text = "✕", color = palette.TextPrimary, fontSize = 10.sp)
                 }
             }
         }
@@ -1000,15 +1560,15 @@ private fun AttachmentPreview(
             Spacer(Modifier.width(12.dp))
             Text(
                 text = "📄 Extract text",
-                color = TejColors.TextPrimary,
+                color = palette.TextPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .popIn(key = "extract-pill", from = 0.5f, delayMs = 150, origin = TransformOrigin(0f, 0.5f))
                     .alpha(if (enabled) 1f else 0.4f)
                     .clip(pill)
-                    .background(TejColors.Surface)
-                    .border(1.dp, TejColors.Accent, pill)
+                    .background(palette.Surface)
+                    .border(1.dp, palette.Accent, pill)
                     .clickable(enabled = enabled, onClick = onExtractText)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             )
@@ -1017,8 +1577,58 @@ private fun AttachmentPreview(
 }
 
 @Composable
-private fun ImageGlyph(tint: Color) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+private fun PhotoButton(
+    label: String,
+    enabled: Boolean,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val palette = LocalTejColors.current
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(CircleShape)
+            .background(if (highlighted) palette.InlineCodeBg else palette.SurfaceHigh)
+            .semantics { contentDescription = label }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        icon(if (highlighted) palette.Accent else palette.TextSecondary)
+    }
+}
+
+@Composable
+private fun CameraGlyph(tint: Color, shutter: () -> Float) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val body = Path().apply {
+            moveTo(w * 0.10f, h * 0.29f)
+            lineTo(w * 0.30f, h * 0.29f)
+            lineTo(w * 0.38f, h * 0.15f)
+            lineTo(w * 0.62f, h * 0.15f)
+            lineTo(w * 0.70f, h * 0.29f)
+            lineTo(w * 0.90f, h * 0.29f)
+            lineTo(w * 0.90f, h * 0.85f)
+            lineTo(w * 0.10f, h * 0.85f)
+            close()
+        }
+        drawPath(body, tint, style = stroke)
+        val lensCenter = Offset(w * 0.5f, h * 0.56f)
+        val flash = shutter()
+        if (flash > 0f) {
+            drawCircle(tint, radius = w * 0.15f, center = lensCenter, alpha = flash)
+        }
+        drawCircle(tint, radius = w * (0.16f - 0.04f * flash), center = lensCenter, style = stroke)
+    }
+}
+
+@Composable
+private fun ImageGlyph(tint: Color, modifier: Modifier) {
+    Canvas(modifier = modifier.size(22.dp)) {
         val w = size.width
         val h = size.height
         val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
@@ -1042,8 +1652,8 @@ private fun ImageGlyph(tint: Color) {
 }
 
 @Composable
-private fun SendArrow(tint: Color) {
-    Canvas(modifier = Modifier.size(20.dp)) {
+private fun SendArrow(tint: Color, modifier: Modifier) {
+    Canvas(modifier = modifier.size(20.dp)) {
         val w = size.width
         val h = size.height
         val stroke = 2.4.dp.toPx()

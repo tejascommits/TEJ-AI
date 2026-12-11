@@ -38,11 +38,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.tejai.ui.theme.TejColors
+import com.example.tejai.ui.theme.LocalTejColors
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -60,10 +64,11 @@ fun HistoryPanel(
     onNewChat: () -> Unit,
     onClose: () -> Unit
 ) {
+    val palette = LocalTejColors.current
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(TejColors.BackgroundTop, TejColors.Background)))
+            .background(Brush.verticalGradient(listOf(palette.BackgroundTop, palette.Background)))
             // swallow taps so nothing underneath reacts
             .clickable(enabled = true, indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {}
     ) {
@@ -82,21 +87,21 @@ fun HistoryPanel(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Chat history",
-                        color = TejColors.TextPrimary,
+                        color = palette.TextPrimary,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (conversations.isEmpty()) "Nothing saved yet" else "${conversations.size} saved chat" + if (conversations.size == 1) "" else "s",
-                        color = TejColors.TextSecondary,
+                        color = palette.TextSecondary,
                         fontSize = 12.sp
                     )
                 }
                 RoundIconButton(onClick = onClose) {
                     Canvas(Modifier.size(14.dp)) {
                         val w = 1.8.dp.toPx()
-                        drawLine(TejColors.TextPrimary, Offset(0f, 0f), Offset(size.width, size.height), w, StrokeCap.Round)
-                        drawLine(TejColors.TextPrimary, Offset(size.width, 0f), Offset(0f, size.height), w, StrokeCap.Round)
+                        drawLine(palette.TextPrimary, Offset(0f, 0f), Offset(size.width, size.height), w, StrokeCap.Round)
+                        drawLine(palette.TextPrimary, Offset(size.width, 0f), Offset(0f, size.height), w, StrokeCap.Round)
                     }
                 }
             }
@@ -110,7 +115,7 @@ fun HistoryPanel(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(TejColors.UserStart, TejColors.UserEnd)))
+                    .background(Brush.linearGradient(listOf(palette.UserStart, palette.UserEnd)))
                     .clickable(enabled = !busy, onClick = onNewChat)
                     .padding(vertical = 13.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -126,23 +131,30 @@ fun HistoryPanel(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = "No saved chats yet",
-                            color = TejColors.TextPrimary,
+                            color = palette.TextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "Start talking to Tej AI and your chats will be kept here.",
-                            color = TejColors.TextSecondary,
+                            color = palette.TextSecondary,
                             fontSize = 13.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
                 }
             } else {
+                val topFade = 16.dp
+                val bottomFade = 24.dp
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .fadingEdges(top = topFade, bottom = bottomFade),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = topFade, bottom = bottomFade
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(items = conversations, key = { it.id }) { chat ->
@@ -168,6 +180,7 @@ private fun HistoryCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = LocalTejColors.current
     val shape = RoundedCornerShape(16.dp)
     var confirmDelete by remember { mutableStateOf(false) }
     LaunchedEffect(confirmDelete) {
@@ -182,8 +195,8 @@ private fun HistoryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(TejColors.Surface)
-            .border(1.dp, if (isCurrent) TejColors.Accent else TejColors.Outline, shape)
+            .background(palette.Surface)
+            .border(1.dp, if (isCurrent) palette.Accent else palette.Outline, shape)
             .clickable(enabled = enabled, onClick = onOpen)
             .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -191,7 +204,7 @@ private fun HistoryCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = chat.title.ifBlank { "Untitled chat" },
-                color = TejColors.TextPrimary,
+                color = palette.TextPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
@@ -206,7 +219,7 @@ private fun HistoryCard(
                     append(if (userMessages == 1) " question" else " questions")
                     if (isCurrent) append("  ·  open now")
                 },
-                color = if (isCurrent) TejColors.Accent else TejColors.TextSecondary,
+                color = if (isCurrent) palette.Accent else palette.TextSecondary,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -217,7 +230,7 @@ private fun HistoryCard(
                 .padding(start = 8.dp)
                 .height(40.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (confirmDelete) TejColors.ErrorBg else Color.Transparent)
+                .background(if (confirmDelete) palette.ErrorBg else Color.Transparent)
                 .clickable(enabled = enabled) {
                     if (confirmDelete) onDelete() else confirmDelete = true
                 }
@@ -225,9 +238,9 @@ private fun HistoryCard(
             contentAlignment = Alignment.Center
         ) {
             if (confirmDelete) {
-                Text("Delete?", color = TejColors.ErrorText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Delete?", color = palette.ErrorText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             } else {
-                BinIcon(TejColors.TextSecondary)
+                BinIcon(palette.TextSecondary)
             }
         }
     }
@@ -256,30 +269,36 @@ private fun BinIcon(tint: Color) {
 
 /** Round, outlined button used for the small icon actions. */
 @Composable
-fun RoundIconButton(onClick: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
+fun RoundIconButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    label: String? = null,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalTejColors.current
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(CircleShape)
-            .background(TejColors.SurfaceHigh)
-            .border(1.dp, TejColors.Outline, CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .background(palette.SurfaceHigh)
+            .border(1.dp, palette.Outline, CircleShape)
+            .semantics { if (label != null) contentDescription = label }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) { content() }
 }
 
-/** A clock with a counter-clockwise arrow: the usual "history" symbol. */
 @Composable
-fun HistoryIcon(tint: Color) {
+fun HistoryIcon(tint: Color, handRotation: () -> Float) {
     Canvas(Modifier.size(18.dp)) {
         val w = 1.7.dp.toPx()
         val r = size.minDimension * 0.42f
         val c = Offset(size.width / 2f, size.height / 2f)
-        // dial
         drawCircle(tint, radius = r, center = c, style = Stroke(width = w))
-        // hands
-        drawLine(tint, c, Offset(c.x, c.y - r * 0.62f), w, StrokeCap.Round)
-        drawLine(tint, c, Offset(c.x + r * 0.45f, c.y + r * 0.25f), w, StrokeCap.Round)
+        rotate(degrees = handRotation(), pivot = c) {
+            drawLine(tint, c, Offset(c.x, c.y - r * 0.62f), w, StrokeCap.Round)
+            drawLine(tint, c, Offset(c.x + r * 0.45f, c.y + r * 0.25f), w, StrokeCap.Round)
+        }
     }
 }
 

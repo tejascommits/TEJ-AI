@@ -9,30 +9,36 @@ android {
     namespace = "com.example.tejai"
     compileSdk = 35
 
+    val localProperties = Properties()
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use(localProperties::load)
+    val messageLimitOverride = providers.gradleProperty("messageLimit").orNull?.let {
+        requireNotNull(it.toIntOrNull()?.takeIf { value -> value >= 0 }) {
+            "messageLimit must be a non-negative integer"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.example.tejai"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        val properties = Properties()
-        val localPropertiesFile = rootProject.file("local.properties")
-        if (localPropertiesFile.exists()) {
-            properties.load(localPropertiesFile.inputStream())
-        }
-        val apiKey = properties.getProperty("GEMINI_API_KEY") ?: ""
-        buildConfigField("String", "GEMINI_API_KEY", "\"$apiKey\"")
-        // Free messages per device. 0 = unlimited (default).
-        // To build a limited copy for friends:  gradlew assembleRelease -PmessageLimit=3
-        val messageLimit = (project.findProperty("messageLimit") as String?)?.toIntOrNull() ?: 0
-        buildConfigField("int", "MESSAGE_LIMIT", "$messageLimit")
+        buildConfigField("String", "GEMINI_API_KEY", "\"\"")
+        buildConfigField("String", "GROQ_API_KEY", "\"\"")
     }
 
     buildTypes {
+        debug {
+            val geminiKey = localProperties.getProperty("GEMINI_API_KEY", "").trim()
+            val groqKey = localProperties.getProperty("GROQ_API_KEY", "").trim()
+            buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+            buildConfigField("String", "GROQ_API_KEY", "\"$groqKey\"")
+            buildConfigField("int", "MESSAGE_LIMIT", "${messageLimitOverride ?: 0}")
+        }
         release {
+            buildConfigField("int", "MESSAGE_LIMIT", "${messageLimitOverride ?: 5}")
             // Signed with the standard Android debug key so the APK installs on any phone
             // when shared directly. (For the Play Store you would switch to your own release key.)
             signingConfig = signingConfigs.getByName("debug")
@@ -56,6 +62,7 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
@@ -69,4 +76,5 @@ dependencies {
     // Gemini AI SDK
     implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.11.0")
 }

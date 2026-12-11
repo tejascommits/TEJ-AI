@@ -25,39 +25,80 @@ import java.util.TimeZone
  */
 object LiveData {
 
-    val tool = Tool(
-        functionDeclarations = listOf(
-            defineFunction(
-                name = "get_current_time",
-                description = "Get the current date and time in a place. Use it for questions like " +
-                    "'what time is it in Tokyo?'. Leave timezone empty for the user's own local time.",
-                parameters = listOf(
-                    Schema.str(
-                        "timezone",
-                        "IANA time zone id, for example Asia/Kolkata, America/New_York, Europe/London, Asia/Tokyo. Empty for the user's own zone."
-                    )
-                ),
-                requiredParameters = emptyList()
-            ),
-            defineFunction(
-                name = "get_weather",
-                description = "Get the live current weather and a 3-day forecast for a city. " +
-                    "Use it for any question about weather, temperature, rain, or what to wear.",
-                parameters = listOf(Schema.str("location", "City name, for example Pune, Mumbai, London or New York.")),
-                requiredParameters = listOf("location")
-            ),
-            defineFunction(
-                name = "get_news",
-                description = "Get the latest live news headlines. Use it for any question about news, " +
-                    "what is happening today, or recent events on a topic.",
-                parameters = listOf(
-                    Schema.str("topic", "Topic to search for, for example 'cricket', 'AI', 'stock market'. Empty for top headlines."),
-                    Schema.str("country", "Two-letter country code for the news edition, for example IN, US, GB. Defaults to IN.")
-                ),
-                requiredParameters = emptyList()
+    private data class ToolParam(val name: String, val description: String, val required: Boolean = false)
+
+    private data class ToolDef(val name: String, val description: String, val params: List<ToolParam>)
+
+    private val toolDefs = listOf(
+        ToolDef(
+            name = "get_current_time",
+            description = "Get the current date and time in a place. Use it for questions like " +
+                "'what time is it in Tokyo?'. Leave timezone empty for the user's own local time.",
+            params = listOf(
+                ToolParam(
+                    "timezone",
+                    "IANA time zone id, for example Asia/Kolkata, America/New_York, Europe/London, Asia/Tokyo. Empty for the user's own zone."
+                )
+            )
+        ),
+        ToolDef(
+            name = "get_weather",
+            description = "Get the live current weather and a 3-day forecast for a city. " +
+                "Use it for any question about weather, temperature, rain, or what to wear.",
+            params = listOf(
+                ToolParam("location", "City name, for example Pune, Mumbai, London or New York.", required = true)
+            )
+        ),
+        ToolDef(
+            name = "get_news",
+            description = "Get the latest live news headlines. Use it for any question about news, " +
+                "what is happening today, or recent events on a topic.",
+            params = listOf(
+                ToolParam("topic", "Topic to search for, for example 'cricket', 'AI', 'stock market'. Empty for top headlines."),
+                ToolParam("country", "Two-letter country code for the news edition, for example IN, US, GB. Defaults to IN.")
             )
         )
     )
+
+    val tool = Tool(
+        functionDeclarations = toolDefs.map { def ->
+            defineFunction(
+                name = def.name,
+                description = def.description,
+                parameters = def.params.map { Schema.str(it.name, it.description) },
+                requiredParameters = def.params.filter { it.required }.map { it.name }
+            )
+        }
+    )
+
+    /** OpenAI-compatible tool definitions used by Groq function calling. */
+    val openAiTools: JSONArray = JSONArray().apply {
+        toolDefs.forEach { def ->
+            val props = JSONObject()
+            val req = JSONArray()
+            def.params.forEach { p ->
+                props.put(p.name, JSONObject().put("type", "string").put("description", p.description))
+                if (p.required) req.put(p.name)
+            }
+            put(
+                JSONObject()
+                    .put("type", "function")
+                    .put(
+                        "function",
+                        JSONObject()
+                            .put("name", def.name)
+                            .put("description", def.description)
+                            .put(
+                                "parameters",
+                                JSONObject()
+                                    .put("type", "object")
+                                    .put("properties", props)
+                                    .put("required", req)
+                            )
+                    )
+            )
+        }
+    }
 
     /** One line with the device's current date, time and zone, sent along with every message. */
     fun contextLine(): String {
